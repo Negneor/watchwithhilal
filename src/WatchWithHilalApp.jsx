@@ -13,7 +13,6 @@ import {
 
 const TMDB_IMAGE = "https://image.tmdb.org/t/p/w500";
 const HEARTS = 10;
-
 const CATEGORIES = [
   "Aksiyon",
   "Dram",
@@ -24,7 +23,6 @@ const CATEGORIES = [
   "Animasyon",
   "Diğer",
 ];
-
 const SELECTED_BY_OPTIONS = ["Hilal", "-", "Ortak"];
 
 function WatchWithHilalApp() {
@@ -36,28 +34,35 @@ function WatchWithHilalApp() {
   const [movies, setMovies] = useState([]);
   const [searchResults, setSearchResults] = useState([]);
   const [isAdding, setIsAdding] = useState(false);
-  const [filterStatus, setFilterStatus] = useState("all");
-  const [filterCategory, setFilterCategory] = useState("all");
-  const [filterSelectedBy, setFilterSelectedBy] = useState("all");
-  const [filterFavoriteOnly, setFilterFavoriteOnly] = useState(false);
+  const filmsRef = collection(db, "films");
 
   useEffect(() => {
-    const fetchMovies = async () => {
-      try {
-        const snapshot = await getDocs(collection(db, "films"));
-        const data = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        data.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        setMovies(data);
-        console.log("🎬 Firestore'dan çekilen film sayısı:", data.length);
-      } catch (error) {
-        console.error("🔥 Firestore veri çekme hatası:", error);
-      }
-    };
+    async function fetchMovies() {
+      const snapshot = await getDocs(filmsRef);
+      const list = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          title: data.title || "",
+          poster: data.poster || null,
+          year: data.year || "",
+          overview: data.overview || "",
+          note: data.note ?? "",
+          watched: data.watched ?? false,
+          ratingHilal: data.ratingHilal ?? 0,
+          ratingOkan: data.ratingOkan ?? 0,
+          category: data.category || "Diğer",
+          selectedBy:
+            data.selectedBy === "Okan" ? "-" : data.selectedBy || "Ortak",
+          favorite: data.favorite ?? false,
+          createdAt: data.createdAt || 0,
+        };
+      });
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      setMovies(list);
+    }
     fetchMovies();
-  }, [db]);
+  }, []);
 
   const buildMovieFromTmdb = (movieFromTmdb) => ({
     title: movieFromTmdb?.title || title.trim(),
@@ -98,14 +103,13 @@ function WatchWithHilalApp() {
       }
     } catch (err) {
       console.error("TMDB arama hatası:", err);
-    } finally {
-      setIsAdding(false);
     }
+    setIsAdding(false);
   };
 
   const addFromTmdb = async (movieFromTmdb) => {
     const newMovie = buildMovieFromTmdb(movieFromTmdb);
-    const ref = await addDoc(collection(db, "films"), newMovie);
+    const ref = await addDoc(filmsRef, newMovie);
     setMovies((prev) => [{ id: ref.id, ...newMovie }, ...prev]);
     resetForm();
   };
@@ -124,9 +128,10 @@ function WatchWithHilalApp() {
   };
 
   const updateMovie = async (id, updates) => {
-    const ref = doc(db, "films", id);
-    await updateDoc(ref, updates);
-    setMovies((prev) => prev.map((m) => (m.id === id ? { ...m, ...updates } : m)));
+    await updateDoc(doc(db, "films", id), updates);
+    setMovies((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, ...updates } : m))
+    );
   };
 
   const deleteMovie = async (id) => {
@@ -134,15 +139,26 @@ function WatchWithHilalApp() {
     setMovies((prev) => prev.filter((m) => m.id !== id));
   };
 
-  const toggleWatched = (m) => updateMovie(m.id, { watched: !m.watched });
-  const toggleFavorite = (m) => updateMovie(m.id, { favorite: !m.favorite });
-  const updateNote = (m, val) => updateMovie(m.id, { note: val });
-  const updateRating = (m, who, val) => updateMovie(m.id, { [who]: val });
+  const toggleWatched = (m) =>
+    updateMovie(m.id, { watched: !m.watched });
+
+  const toggleFavorite = (m) =>
+    updateMovie(m.id, { favorite: !m.favorite });
+
+  const updateNote = (m, val) =>
+    updateMovie(m.id, { note: val });
+
+  const updateRating = (m, who, val) => {
+    const newVal = m[who] === val ? 0 : val;
+    updateMovie(m.id, { [who]: newVal });
+  };
 
   const calcAvg = (m) => {
     const vals = [m.ratingHilal, m.ratingOkan].filter((x) => x > 0);
     return vals.length
-      ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10
+      ? Math.round(
+          (vals.reduce((a, b) => a + b, 0) / vals.length) * 10
+        ) / 10
       : 0;
   };
 
@@ -153,14 +169,14 @@ function WatchWithHilalApp() {
           key={i}
           type="button"
           onClick={() => onSelect(i + 1)}
-          className="text-2xl md:text-3xl focus:outline-none transition-transform hover:scale-125"
+          className="text-2xl md:text-3xl hover:scale-125 transition"
         >
           <span
             className={`${
               i + 1 <= current
-                ? "text-red-500 drop-shadow-[0_0_10px_rgba(255,0,0,0.9)]"
+                ? "text-red-500 drop-shadow-[0_0_10px_red]"
                 : "text-gray-700 hover:text-red-400"
-            } transition`}
+            }`}
           >
             ♥
           </span>
@@ -169,116 +185,99 @@ function WatchWithHilalApp() {
     </div>
   );
 
-  const filteredMovies = movies
-    .filter((m) =>
-      filterStatus === "all"
-        ? true
-        : filterStatus === "watched"
-        ? m.watched
-        : !m.watched
-    )
-    .filter((m) => (filterCategory === "all" ? true : m.category === filterCategory))
-    .filter((m) =>
-      filterSelectedBy === "all" ? true : m.selectedBy === filterSelectedBy
-    )
-    .filter((m) => (filterFavoriteOnly ? m.favorite : true));
+  const filteredMovies = movies;
 
   return (
     <div
-      className="min-h-screen text-white px-4 py-8 bg-center bg-cover bg-fixed"
+      className="min-h-screen text-white px-4 py-8 bg-center bg-cover bg-fixed relative overflow-hidden"
       style={{
         backgroundImage:
-          'linear-gradient(rgba(0,0,0,0.88), rgba(0,0,0,0.95)), url("https://images.unsplash.com/photo-1524985069026-dd778a71c7b4?auto=format&fit=crop&w=1920&q=90")',
+          'linear-gradient(rgba(0,0,0,0.85), rgba(0,0,0,0.95)), url("https://thumbs.dreamstime.com/b/abandoned-theater-interior-dusty-stage-red-curtains-explore-abandoned-theater-showcasing-dusty-stage-red-366214916.jpg")',
       }}
     >
-      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-8">
-        <h1 className="text-4xl md:text-5xl font-extrabold text-red-500 drop-shadow-[0_0_25px_rgba(248,113,113,0.9)]">
+      {/* Sadece kar yağışı kaldı – hafif ve güzel */}
+      <div className="snowflakes absolute inset-0 pointer-events-none z-10">
+        {Array.from({ length: 30 }).map((_, i) => (
+          <div
+            key={i}
+            className="snowflake absolute text-white animate-snowfall"
+            style={{
+              left: `${Math.random() * 100}vw`,
+              animationDelay: `${Math.random() * 10}s`,
+              animationDuration: `${15 + Math.random() * 15}s`,
+              fontSize: `${12 + Math.random() * 12}px`,
+              opacity: 0.6 + Math.random() * 0.4,
+            }}
+          >
+            ❄
+          </div>
+        ))}
+      </div>
+
+      {/* Başlık */}
+      <motion.div
+        initial={{ opacity: 0, y: -20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="text-center mb-8 relative z-20"
+      >
+        <h1 className="text-4xl md:text-5xl font-extrabold text-red-600 drop-shadow-lg">
           Bugün ne izlesek?
         </h1>
       </motion.div>
 
+      {/* Arama Formu */}
       <motion.form
         onSubmit={handleSearch}
-        className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-3 mb-4 justify-center"
+        className="max-w-6xl mx-auto flex flex-col lg:flex-row gap-3 mb-8 relative z-20"
       >
         <input
           type="text"
           placeholder="Film adı (örn: The Dark Knight)"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className="flex-1 p-3 rounded-xl bg-gray-900/80 border border-red-500/40 text-sm md:text-base"
+          className="flex-1 p-3 rounded-xl bg-gray-900/80 border border-gray-600/50"
         />
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          className="p-3 rounded-xl bg-gray-900/80 border border-gray-700"
+        >
+          <option value="">Tür (opsiyonel)</option>
+          {CATEGORIES.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select
+          value={selectedBy}
+          onChange={(e) => setSelectedBy(e.target.value)}
+          className="p-3 rounded-xl bg-gray-900/80 border border-gray-700"
+        >
+          <option value="">Kim seçti?</option>
+          {SELECTED_BY_OPTIONS.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
         <button
           type="submit"
           disabled={isAdding}
-          className="px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 font-semibold text-xs md:text-base"
+          className="px-6 py-3 bg-red-700 rounded-xl hover:bg-red-800 transition"
         >
           {isAdding ? "Aranıyor..." : "Film Ara"}
         </button>
       </motion.form>
 
-      {/* Filtreler */}
-      <div className="max-w-6xl mx-auto flex flex-wrap gap-3 justify-center mt-4 mb-8 text-sm">
-        <select
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          className="p-2 rounded-lg bg-gray-900/80 border border-red-500/40"
-        >
-          <option value="all">Tümü</option>
-          <option value="watched">İzlendi</option>
-          <option value="notWatched">İzlenecek</option>
-        </select>
-
-        <select
-          value={filterCategory}
-          onChange={(e) => setFilterCategory(e.target.value)}
-          className="p-2 rounded-lg bg-gray-900/80 border border-red-500/40"
-        >
-          <option value="all">Tüm Kategoriler</option>
-          {CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={filterSelectedBy}
-          onChange={(e) => setFilterSelectedBy(e.target.value)}
-          className="p-2 rounded-lg bg-gray-900/80 border border-red-500/40"
-        >
-          <option value="all">Herkes</option>
-          {SELECTED_BY_OPTIONS.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={filterFavoriteOnly}
-            onChange={(e) => setFilterFavoriteOnly(e.target.checked)}
-            className="w-4 h-4 accent-red-600"
-          />
-          <span>Favoriler</span>
-        </label>
-      </div>
-
-      {/* Popup ve film kartları */}
+      {/* Arama Sonuçları Popup */}
       <AnimatePresence>
         {searchResults.length > 0 && (
-          <motion.div className="fixed inset-0 bg-black/85 flex items-center justify-center z-50 p-4">
-            <motion.div className="bg-gray-900 rounded-2xl p-6 max-w-4xl w-full shadow-2xl border border-red-500/40">
-              <h2 className="text-xl md:text-2xl font-bold text-red-500 mb-4 text-center">
+          <motion.div className="fixed inset-0 bg-black/90 flex items-center justify-center p-4 z-50">
+            <motion.div className="bg-gray-900 p-6 rounded-2xl max-w-4xl w-full">
+              <h2 className="text-center text-xl font-bold mb-4">
                 Doğru filmi seç 🎞️
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                 {searchResults.map((m) => (
-                  <motion.div
+                  <div
                     key={m.id}
-                    whileHover={{ scale: 1.05 }}
                     className="cursor-pointer text-center"
                     onClick={() => handleSelectMovie(m)}
                   >
@@ -289,17 +288,17 @@ function WatchWithHilalApp() {
                           : "https://via.placeholder.com/200x300?text=No+Image"
                       }
                       alt={m.title}
-                      className="rounded-lg shadow-lg border border-gray-700"
+                      className="rounded-lg"
                     />
-                    <p className="text-xs mt-2 text-gray-300">
+                    <p className="text-xs mt-2">
                       {m.title} ({m.release_date?.slice(0, 4)})
                     </p>
-                  </motion.div>
+                  </div>
                 ))}
               </div>
               <button
                 onClick={() => setSearchResults([])}
-                className="mt-6 w-full py-2 bg-red-700 hover:bg-red-800 rounded-lg text-white font-semibold"
+                className="w-full mt-6 py-2 bg-red-800 rounded-lg"
               >
                 İptal
               </button>
@@ -309,10 +308,10 @@ function WatchWithHilalApp() {
       </AnimatePresence>
 
       {/* Film Kartları */}
-      <div className="max-w-6xl mx-auto grid gap-6 sm:grid-cols-2 lg:grid-cols-3 mt-8">
+      <div className="max-w-7xl mx-auto grid gap-8 sm:grid-cols-2 lg:grid-cols-3 relative z-20">
         {filteredMovies.length === 0 ? (
-          <p className="text-gray-400 text-center col-span-full">
-            Henüz film bulunamadı 🎞️
+          <p className="text-gray-500 text-center col-span-full mt-12 text-xl">
+            Salon boş... Hiç film eklenmemiş.
           </p>
         ) : (
           filteredMovies.map((m) => {
@@ -320,92 +319,93 @@ function WatchWithHilalApp() {
             return (
               <motion.div
                 key={m.id}
-                initial={{ opacity: 0, y: 15 }}
+                initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="relative rounded-2xl overflow-hidden bg-gradient-to-b from-gray-900 to-black border border-red-500/25 shadow-[0_0_18px_rgba(255,0,0,0.35)]"
+                className="bg-black/60 border border-gray-700/50 rounded-2xl overflow-hidden shadow-2xl"
               >
-                <div className="absolute top-2 left-2 flex flex-col text-xs">
-                  <span className="px-2 py-1 rounded-full bg-black/70 text-red-300 border border-red-500/50">
-                    {m.selectedBy || "Ortak"}
-                  </span>
-                  <span className="px-2 py-1 mt-1 rounded-full bg-black/70 text-gray-200 border border-gray-600/50">
-                    {m.category || "Diğer"}
-                  </span>
-                  {m.favorite && (
-                    <span className="px-2 py-1 mt-1 rounded-full bg-red-600 text-white border border-red-400 shadow-[0_0_10px_rgba(255,0,0,0.9)]">
-                      ⭐ Favori
-                    </span>
+                <div className="relative">
+                  {m.poster ? (
+                    <img
+                      src={m.poster}
+                      alt={m.title}
+                      className="w-full h-96 object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-96 bg-gray-800 flex items-center justify-center text-gray-500">
+                      Poster yok
+                    </div>
                   )}
+                  <button
+                    onClick={() => deleteMovie(m.id)}
+                    className="absolute top-2 right-2 text-2xl w-10 h-10 bg-red-800/80 rounded-full flex items-center justify-center hover:bg-red-900"
+                  >
+                    ×
+                  </button>
+                  <div className="absolute top-2 left-2 flex flex-col gap-1 text-xs">
+                    <span className="bg-black/70 px-3 py-1 rounded">{m.category}</span>
+                    <span className="bg-black/70 px-3 py-1 rounded">{m.selectedBy}</span>
+                    {m.favorite && (
+                      <span className="bg-red-800 px-3 py-1 rounded">⭐ Favori</span>
+                    )}
+                  </div>
                 </div>
-
-                {m.poster ? (
-                  <img
-                    src={m.poster}
-                    alt={m.title}
-                    className="w-full h-72 object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-72 flex items-center justify-center bg-gray-800 text-gray-500 text-xs">
-                    Poster yok
-                  </div>
-                )}
-
-                <div className="p-4 space-y-3">
-                  <h2 className="font-semibold text-base md:text-lg text-white capitalize">
-                    {m.title}{" "}
-                    <span className="text-gray-500 text-sm">({m.year})</span>
-                  </h2>
-
-                  <textarea
-                    value={m.note || ""}
-                    onChange={(e) => updateNote(m, e.target.value)}
-                    placeholder="Not ekle..."
-                    className="w-full text-sm bg-black/60 border border-gray-700 rounded-lg p-2 text-gray-300 focus:outline-none focus:ring-1 focus:ring-red-500/50 resize-none"
-                    rows={2}
-                  />
-
-                  <div className="space-y-2 text-sm">
-                    <div>
-                      <span className="text-pink-400 font-semibold block text-center mb-1">
-                        Hilal
-                      </span>
-                      {renderHearts(m.ratingHilal || 0, (v) =>
-                        updateRating(m, "ratingHilal", v)
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-gray-400 font-semibold block text-center mb-1">
-                        –
-                      </span>
-                      {renderHearts(m.ratingOkan || 0, (v) =>
-                        updateRating(m, "ratingOkan", v)
-                      )}
-                    </div>
-                    <div className="text-center mt-1 text-yellow-400 font-bold">
-                      Ortalama: {avg}/10
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between items-center text-xs mt-2">
+                <div className="p-6 space-y-4">
+                  <div className="flex justify-between items-start">
+                    <h2 className="text-xl font-bold">
+                      {m.title} <span className="text-gray-400 text-sm">({m.year})</span>
+                    </h2>
                     <button
                       onClick={() => toggleWatched(m)}
-                      className="px-3 py-1 rounded-full border border-red-500/50 text-red-300 hover:bg-red-600/20 transition"
+                      className={`text-xs px-3 py-1 rounded ${m.watched ? 'bg-green-800/50' : 'bg-gray-700/50'}`}
                     >
                       {m.watched ? "İzlendi ✓" : "İzlenecek"}
                     </button>
-                    <button
-                      onClick={() => deleteMovie(m.id)}
-                      className="px-3 py-1 rounded-full border border-gray-500 text-gray-400 hover:bg-red-800/40 hover:text-white transition"
-                    >
-                      Sil
-                    </button>
                   </div>
+                  <textarea
+                    value={m.note}
+                    onChange={(e) => updateNote(m, e.target.value)}
+                    placeholder="Not ekle..."
+                    className="w-full text-sm bg-black/40 p-3 rounded border border-gray-700 resize-none"
+                    rows={3}
+                  />
+                  <div className="text-center text-lg text-yellow-300 font-bold">
+                    Ortalama: {avg}/10
+                  </div>
+                  <div>
+                    <span className="text-pink-400 text-sm block text-center mb-1">Hilal</span>
+                    {renderHearts(m.ratingHilal, (v) => updateRating(m, "ratingHilal", v))}
+                  </div>
+                  <div>
+                    <span className="text-blue-400 text-sm block text-center mb-1">-</span>
+                    {renderHearts(m.ratingOkan, (v) => updateRating(m, "ratingOkan", v))}
+                  </div>
+                  <button
+                    onClick={() => toggleFavorite(m)}
+                    className={`w-full py-2 rounded text-sm font-medium transition ${
+                      m.favorite
+                        ? "bg-red-800 text-white"
+                        : "bg-gray-800 text-yellow-400"
+                    }`}
+                  >
+                    ⭐ {m.favorite ? "Favorilerden Çıkar" : "Favori Yap"}
+                  </button>
                 </div>
               </motion.div>
             );
           })
         )}
       </div>
+
+      {/* Kar animasyonu */}
+      <style jsx global>{`
+        @keyframes snowfall {
+          0% { transform: translateY(-10vh) translateX(0); }
+          100% { transform: translateY(110vh) translateX(50px); }
+        }
+        .snowflake {
+          animation: snowfall linear infinite;
+        }
+      `}</style>
     </div>
   );
 }
